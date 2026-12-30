@@ -4,7 +4,8 @@
 # ============================================================
 
 import itertools
-import warnings
+import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -30,7 +31,7 @@ from sklearn.metrics import (
     confusion_matrix
 )
 
-warnings.filterwarnings("ignore")
+DEFAULT_DATA = Path(__file__).resolve().with_name("diabetes (1).csv")
 
 
 # ============================================================
@@ -75,22 +76,10 @@ def load_dataset(csv_file_path):
 
     df = pd.read_csv(csv_file_path)
 
-    if len(df.columns) == 9:
-
-        expected_columns = FEATURES + [TARGET]
-
-        try:
-
-            pd.to_numeric(df.iloc[0])
-
-            df.columns = expected_columns
-
-            print(
-                "\nColumn names were automatically assigned."
-            )
-
-        except Exception:
-            pass
+    # Only assume a missing header if all nine column names are numeric.
+    # Re-read in that case so the first observation is preserved.
+    if len(df.columns) == 9 and pd.to_numeric(df.columns, errors="coerce").notna().all():
+        df = pd.read_csv(csv_file_path, header=None, names=FEATURES + [TARGET])
 
     required_columns = FEATURES + [TARGET]
 
@@ -133,7 +122,7 @@ def load_dataset(csv_file_path):
 
     print("\nFirst 5 rows:")
 
-    display(
+    print(
         df.head()
     )
 
@@ -147,81 +136,13 @@ def load_dataset(csv_file_path):
 
 
 # ============================================================
-# 2. PREPROCESSING
-# ============================================================
-
-def preprocess_dataset(df):
-
-    print("\n" + "=" * 75)
-    print("STEP 2: DATA PREPROCESSING")
-    print("=" * 75)
-
-    df = df.copy()
-
-    print(
-        "\nReplacing invalid zero values with NaN..."
-    )
-
-    for column in ZERO_AS_MISSING:
-
-        df[column] = df[column].replace(
-            0,
-            np.nan
-        )
-
-    print(
-        "\nMissing values BEFORE imputation:"
-    )
-
-    print(
-        df.isnull().sum()
-    )
-
-    print(
-        "\nPerforming Random Forest iterative imputation..."
-    )
-
-    rf_estimator = RandomForestRegressor(
-        n_estimators=100,
-        random_state=RANDOM_STATE,
-        n_jobs=-1,
-        min_samples_leaf=2
-    )
-
-    imputer = IterativeImputer(
-        estimator=rf_estimator,
-        max_iter=10,
-        random_state=RANDOM_STATE,
-        initial_strategy="median"
-    )
-
-    df[FEATURES] = imputer.fit_transform(
-        df[FEATURES]
-    )
-
-    print(
-        "\nMissing values AFTER imputation:"
-    )
-
-    print(
-        df.isnull().sum()
-    )
-
-    print(
-        "\nPreprocessing completed."
-    )
-
-    return df
-
-
-# ============================================================
-# 3. TRAIN / TEST SPLIT
+# 2. TRAIN / TEST SPLIT
 # ============================================================
 
 def split_dataset(df):
 
     print("\n" + "=" * 75)
-    print("STEP 3: TRAIN / TEST SPLIT")
+    print("STEP 2: TRAIN / TEST SPLIT")
     print("=" * 75)
 
     train_df, test_df = train_test_split(
@@ -258,6 +179,35 @@ def split_dataset(df):
     )
 
     return train_df, test_df
+
+
+# ============================================================
+# 3. IMPUTE USING TRAINING DATA ONLY
+# ============================================================
+
+def preprocess_dataset(train_df, test_df):
+    """Learn missing-value estimates on training features, then reuse them."""
+    print("STEP 3: TRAIN-ONLY IMPUTATION")
+    train, test = train_df.copy(), test_df.copy()
+    for frame in (train, test):
+        frame[ZERO_AS_MISSING] = frame[ZERO_AS_MISSING].replace(0, np.nan)
+
+    imputer = IterativeImputer(
+        estimator=RandomForestRegressor(
+            n_estimators=100, random_state=RANDOM_STATE,
+            n_jobs=-1, min_samples_leaf=2,
+        ),
+        max_iter=10,
+        random_state=RANDOM_STATE,
+        initial_strategy="median",
+    )
+    train[FEATURES] = imputer.fit_transform(train[FEATURES])
+    test[FEATURES] = imputer.transform(test[FEATURES])
+    return train, test
+
+
+def prepare_split(df):
+    return preprocess_dataset(*split_dataset(df))
 
 
 # ============================================================
@@ -545,7 +495,7 @@ def get_parents(
 
     return [
         source
-        for source, destination in edges
+        for source, destination in sorted(edges)
         if destination == node
     ]
 
@@ -979,7 +929,7 @@ def learn_bayesian_network(
         )
 
     return (
-        list(current_edges),
+        sorted(current_edges),
         current_score
     )
 
@@ -1584,7 +1534,7 @@ def create_roc_comparison(
         bbox_inches="tight"
     )
 
-    plt.show()
+    plt.close()
 
     print(
         "\nROC comparison saved as:"
@@ -1658,7 +1608,7 @@ def save_logistic_roc(results):
         dpi=300
     )
 
-    plt.show()
+    plt.close()
 
 
 # ============================================================
@@ -1724,7 +1674,7 @@ def save_bayesian_roc(results):
         dpi=300
     )
 
-    plt.show()
+    plt.close()
 
 
 # ============================================================
@@ -1810,7 +1760,7 @@ def visualize_bayesian_network(edges):
         dpi=300
     )
 
-    plt.show()
+    plt.close()
 
 
 # ============================================================
@@ -1919,7 +1869,7 @@ def display_model_comparison(
         comparison["Testing AUC"].round(4)
     )
 
-    display(
+    print(
         comparison
     )
 
@@ -2076,7 +2026,7 @@ def personalized_risk_prediction(
 # 23. MAIN
 # ============================================================
 
-def main(csv_file_path):
+def main(csv_file_path=DEFAULT_DATA, *, interactive=False):
 
     print("\n")
     print("=" * 75)
@@ -2093,22 +2043,10 @@ def main(csv_file_path):
     )
 
     # --------------------------------------------------------
-    # STEP 2
+    # STEPS 2 AND 3
     # --------------------------------------------------------
 
-    df = preprocess_dataset(
-        df
-    )
-
-    # --------------------------------------------------------
-    # STEP 3
-    # --------------------------------------------------------
-
-    train_df, test_df = (
-        split_dataset(
-            df
-        )
-    )
+    train_df, test_df = prepare_split(df)
 
     # --------------------------------------------------------
     # STEP 4
@@ -2154,7 +2092,7 @@ def main(csv_file_path):
         "\nDiscrete Bayesian Network data:"
     )
 
-    display(
+    print(
         discrete_train_df.head()
     )
 
@@ -2187,7 +2125,6 @@ def main(csv_file_path):
         discrete_train_df,
         edges
     )
-    print(create_probability_tables)
     # --------------------------------------------------------
     # STEP 9
     # --------------------------------------------------------
@@ -2244,11 +2181,8 @@ def main(csv_file_path):
     # PERSONALIZED RISK
     # --------------------------------------------------------
 
-    personalized_risk_prediction(
-        states,
-        parents,
-        probability_tables
-    )
+    if interactive:
+        personalized_risk_prediction(states, parents, probability_tables)
 
     # --------------------------------------------------------
     # FINAL
@@ -2262,8 +2196,9 @@ def main(csv_file_path):
 # RUN PROGRAM
 # ============================================================
 
-csv_file_path = "diabetes.csv"
-
-main(
-    csv_file_path
-)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Compare two models on a stratified holdout.")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_DATA)
+    parser.add_argument("--interactive", action="store_true", help="Run the optional classroom example")
+    args = parser.parse_args()
+    main(args.csv, interactive=args.interactive)
