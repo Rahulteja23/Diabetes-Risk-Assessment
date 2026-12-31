@@ -37,3 +37,7 @@ The network uses a fixed 15-edge target, which can force additions even when BIC
 The separate notebook generates descriptive tables. Use [Diabetes.py](Diabetes.py) for the model comparison.
 
 For the optional descriptive tables, install Jupyter with `python -m pip install jupyterlab` and launch `jupyter lab` in the repository root. The notebook summarizes raw rows, including the original zero values.
+
+## Automated checks
+
+[GitHub Actions](.github/workflows/verify.yml) runs the data isolation tests, executes both models with the bundled CSV in a headless environment and checks that all four plots are produced. These checks cover reproducibility. The data and results are intended for coursework only.
